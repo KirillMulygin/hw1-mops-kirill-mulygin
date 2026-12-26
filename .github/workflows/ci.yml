@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  packages: write
 
 jobs:
   build-and-test:
@@ -49,3 +50,16 @@ jobs:
 
       - name: Test model inference
         run: python3 tests/smoke_test.py
+
+      - name: Login to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io \
+            -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Publish Docker image
+        run: |
+          docker tag baar4-guard:1.0 ghcr.io/kirillmulygin/hw1-mops-kirill-mulygin:latest
+
+          docker push ghcr.io/kirillmulygin/hw1-mops-kirill-mulygin:latest
