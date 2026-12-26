@@ -20,8 +20,7 @@ jobs:
         run: |
           mkdir -p models
           curl -fL --retry 3 \
-            https://huggingface.co/aixk/BAAR4-guard/resolve/main/model.onnx \
-            -o models/model.onnx
+            https://huggingface.co/aixk/BAAR4-guard/resolve/798c251a48a685ba2f5e61e9142bb5dd4b4b8a37/model.onnx
 
       - name: Build Docker image
         run: docker build -t baar4-guard:1.0 .
@@ -46,3 +45,6 @@ jobs:
       - name: Test model metadata
         run: |
           curl -fsS http://localhost:8000/v2/models/BAAR4-guard
+
+      - name: Test model inference
+        run: python3 tests/smoke_test.py
