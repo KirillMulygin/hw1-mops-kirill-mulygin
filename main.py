@@ -1,0 +1,247 @@
+import numpy as np
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+from onnx.reference import ReferenceEvaluator
+from fastapi.exceptions import RequestValidationError
+
+app = FastAPI()
+
+MODEL_NAME = "BAAR4-guard"
+
+try:
+    model = ReferenceEvaluator("models/model.onnx")
+except Exception as e:
+    print(f"Ошибка загрузки модели: {e}")
+    model = None
+
+
+@app.get("/v2/health/live")
+def health_live():
+    return {"live": True}
+
+
+@app.get("/v2/health/ready")
+def health_ready():
+    ready = model is not None
+
+    return JSONResponse(
+        content={"live": ready},
+        status_code=200 if ready else 503
+    )
+
+
+@app.get("/v2/models/{model_name}/ready")
+def model_ready(model_name: str):
+    ready = model_name == MODEL_NAME and model is not None
+
+    return JSONResponse(
+        content={"name": model_name, "ready": ready},
+        status_code=200 if ready else 503
+    )
+
+@app.get("/v2")
+def server_metadata():
+    return {
+        "name": "BAAR4-inference-server",
+        "version": "1.0.0",
+        "extensions": []
+    }
+
+@app.get("/v2/models/{model_name}")
+def model_metadata(model_name: str):
+
+    if model_name != MODEL_NAME:
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Model not found"}
+        )
+
+    return {
+        "name": MODEL_NAME,
+        "platform": "onnx_onnxv1",
+        "inputs": [
+            {
+                "name": "x_macro",
+                "datatype": "FP32",
+                "shape": [-1, 60, 4] # -1 - динамическая размерность батча
+            },
+            {
+                "name": "x_micro",
+                "datatype": "FP32",
+                "shape": [-1, 24, 8] # -1 - динамическая размерность батча
+            }
+        ],
+        "outputs": [
+            {
+                "name": "class_logits",
+                "datatype": "FP32",
+                "shape": [-1, 4]
+            },
+            {
+                "name": "threat_logits",
+                "datatype": "FP32",
+                "shape": [-1]
+            },
+            {
+                "name": "class_probs",
+                "datatype": "FP32",
+                "shape": [-1, 4]
+            },
+            {
+                "name": "threat_prob",
+                "datatype": "FP32",
+                "shape": [-1]
+            }
+        ]
+    }
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request, exc):
+
+    return JSONResponse(
+        status_code=400,
+        content={"error": "Invalid request body"}
+    )
+
+def validate_inputs(request):
+
+    expected_shapes = {
+        "x_macro": [60, 4],
+        "x_micro": [24, 8]
+    }
+
+    inputs = {}
+
+    for item in request["inputs"]:
+
+        name = item["name"]
+        shape = item["shape"]
+
+        # Проверяем название тензора
+        if name not in expected_shapes:
+            raise ValueError(f"Unknown input: {name}")
+
+        # Проверяем отсутствие дубликатов
+        if name in inputs:
+            raise ValueError(f"Duplicate input: {name}")
+
+        # Проверяем тип данных
+        if item["datatype"] != "FP32":
+            raise ValueError(f"Invalid datatype: {name}")
+
+        # Проверяем размерность
+        if (
+            not isinstance(shape, list)
+            or len(shape) != 3
+            or any(type(d) is not int or d <= 0 for d in shape)
+            or shape[1:] != expected_shapes[name]
+        ):
+            raise ValueError(f"Invalid shape: {name}")
+
+        # Преобразуем данные в массив
+        array = np.asarray(item["data"])
+
+        if array.dtype.kind not in "iuf":
+            raise ValueError(f"Invalid data: {name}")
+
+        array = array.astype(np.float32).reshape(shape)
+
+        # Проверяем отсутствие NaN и Inf
+        if not np.isfinite(array).all():
+            raise ValueError(f"Non-finite values: {name}")
+
+        inputs[name] = array
+
+    # Проверяем наличие всех обязательных тензоров
+    if set(inputs) != set(expected_shapes):
+        raise ValueError("Missing required inputs")
+
+    # Проверяем совпадение размеров батчей
+    if inputs["x_macro"].shape[0] != inputs["x_micro"].shape[0]:
+        raise ValueError("Batch sizes must match")
+
+    return inputs
+
+def validate_outputs(request):
+
+    available_outputs = model.output_names
+
+    if "outputs" not in request:
+        return available_outputs
+
+    if not isinstance(request["outputs"], list):
+        raise ValueError("Outputs must be a list")
+
+    output_names = []
+
+    for item in request["outputs"]:
+
+        name = item["name"]
+
+        if name not in available_outputs:
+            raise ValueError(f"Unknown output: {name}")
+
+        if name in output_names:
+            raise ValueError(f"Duplicate output: {name}")
+
+        output_names.append(name)
+
+    return output_names
+
+@app.post("/v2/models/{model_name}/infer")
+def infer(model_name: str, request: dict):
+
+    if model_name != MODEL_NAME:
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Model not found"}
+        )
+
+    if model is None:
+        return JSONResponse(
+            status_code=503,
+            content={"error": "Model is not ready"}
+        )
+
+    try:
+        # Подготовка входных данных
+        inputs = validate_inputs(request)
+
+        # Определяем необходимые выходные тензоры
+        # output_names = model.output_names
+        output_names = validate_outputs(request)
+
+        if "outputs" in request:
+            output_names = [
+                item["name"] for item in request["outputs"]
+            ]
+
+        # Выполняем инференс
+        results = model.run(output_names, inputs)
+
+        # Формируем ответ
+        outputs = []
+
+        for name, result in zip(output_names, results):
+            outputs.append({
+                "name": name,
+                "shape": list(result.shape),
+                "datatype": "FP32",
+                "data": result.flatten().tolist()
+            })
+
+        response = {
+            "model_name": MODEL_NAME,
+            "outputs": outputs
+        }
+
+        if "id" in request:
+            response["id"] = request["id"]
+
+        return JSONResponse(content=response)
+
+    except Exception as e:
+        return JSONResponse(
+            status_code=400,
+            content={"error": str(e)}
+        )
