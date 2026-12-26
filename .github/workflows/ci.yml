@@ -20,7 +20,8 @@ jobs:
         run: |
           mkdir -p models
           curl -fL --retry 3 \
-            https://huggingface.co/aixk/BAAR4-guard/resolve/798c251a48a685ba2f5e61e9142bb5dd4b4b8a37/model.onnx
+            https://huggingface.co/aixk/BAAR4-guard/resolve/798c251a48a685ba2f5e61e9142bb5dd4b4b8a37/model.onnx \
+            -o models/model.onnx
 
       - name: Build Docker image
         run: docker build -t baar4-guard:1.0 .
