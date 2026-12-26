@@ -1,4 +1,5 @@
 FROM python:3.12-slim
+LABEL org.opencontainers.image.source="https://github.com/KirillMulygin/hw1-mops-kirill-mulygin"
 
 WORKDIR /app
 
