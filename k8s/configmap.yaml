@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: inference-config
+data:
+  MODEL_NAME: BAAR4-guard
+  MODEL_PATH: /data/model.onnx

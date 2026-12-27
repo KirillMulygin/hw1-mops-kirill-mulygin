@@ -1,0 +1,30 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: model-download
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: model-download
+          image: ghcr.io/kirillmulygin/hw1-mops-kirill-mulygin:1.0.0
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-ec"]
+          args:
+            - |
+              if [ -f /data/model.onnx ] && cmp -s /app/models/model.onnx /data/model.onnx; then
+                echo 'Model already present'
+                exit 0
+              fi
+              cp /app/models/model.onnx /data/model.onnx.tmp
+              cmp /app/models/model.onnx /data/model.onnx.tmp
+              mv /data/model.onnx.tmp /data/model.onnx
+          volumeMounts:
+            - name: model-data
+              mountPath: /data
+      volumes:
+        - name: model-data
+          persistentVolumeClaim:
+            claimName: inference-data
