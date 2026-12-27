@@ -1,3 +1,4 @@
+import json
 import os
 import numpy as np
 from fastapi import FastAPI
@@ -193,9 +194,7 @@ def validate_outputs(request):
 
     return output_names
 
-def load_features(feature_id):
-    if not isinstance(feature_id, str) or not feature_id:
-        raise ValueError("Invalid feature_id")
+def load_postgres_features(feature_id):
     import psycopg
 
     with psycopg.connect(
@@ -214,9 +213,40 @@ def load_features(feature_id):
             row = cur.fetchone()
     if row is None:
         raise ValueError("Unknown feature_id")
+    return row
+
+
+def load_redis_features(feature_id, host):
+    from redis import Redis
+
+    with Redis(
+        host=host,
+        password=os.environ["DB_PASSWORD"],
+        socket_connect_timeout=3,
+        socket_timeout=3,
+    ) as client:
+        value = client.get(feature_id)
+    if value is None:
+        raise ValueError("Unknown feature_id")
+    features = json.loads(value)
+    if not isinstance(features, dict) or not all(
+        isinstance(features.get(name), list) for name in ("x_macro", "x_micro")
+    ):
+        raise ValueError("Invalid feature data")
+    return features["x_macro"], features["x_micro"]
+
+
+def load_features(feature_id):
+    if not isinstance(feature_id, str) or not feature_id:
+        raise ValueError("Invalid feature_id")
+    redis_host = os.getenv("REDIS_HOST")
+    if redis_host:
+        macro, micro = load_redis_features(feature_id, redis_host)
+    else:
+        macro, micro = load_postgres_features(feature_id)
     return [
-        {"name": "x_macro", "shape": [1, 60, 4], "datatype": "FP32", "data": row[0]},
-        {"name": "x_micro", "shape": [1, 24, 8], "datatype": "FP32", "data": row[1]},
+        {"name": "x_macro", "shape": [1, 60, 4], "datatype": "FP32", "data": macro},
+        {"name": "x_micro", "shape": [1, 24, 8], "datatype": "FP32", "data": micro},
     ]
 
 
@@ -240,12 +270,14 @@ def infer(model_name: str, request: dict):
         if "feature_id" in request:
             if "inputs" in request:
                 raise ValueError("Provide either inputs or feature_id, not both")
-            if not os.getenv("DB_HOST"):
+            if not (os.getenv("DB_HOST") or os.getenv("REDIS_HOST")):
                 return JSONResponse(status_code=503, content={"error": "Feature database is not configured"})
-            import psycopg
+            from psycopg import Error as PostgresError
+            from redis.exceptions import RedisError
+
             try:
                 request = {**request, "inputs": load_features(request["feature_id"])}
-            except psycopg.Error:
+            except (PostgresError, RedisError):
                 return JSONResponse(status_code=503, content={"error": "Feature database is unavailable"})
         inputs = validate_inputs(request)
 
