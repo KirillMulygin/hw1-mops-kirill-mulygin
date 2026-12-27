@@ -193,6 +193,33 @@ def validate_outputs(request):
 
     return output_names
 
+def load_features(feature_id):
+    if not isinstance(feature_id, str) or not feature_id:
+        raise ValueError("Invalid feature_id")
+    import psycopg
+
+    with psycopg.connect(
+        host=os.environ["DB_HOST"],
+        port=os.getenv("DB_PORT", "5432"),
+        dbname=os.environ["DB_NAME"],
+        user=os.environ["DB_USER"],
+        password=os.environ["DB_PASSWORD"],
+        connect_timeout=3,
+    ) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT x_macro, x_micro FROM features WHERE feature_id = %s",
+                (feature_id,),
+            )
+            row = cur.fetchone()
+    if row is None:
+        raise ValueError("Unknown feature_id")
+    return [
+        {"name": "x_macro", "shape": [1, 60, 4], "datatype": "FP32", "data": row[0]},
+        {"name": "x_micro", "shape": [1, 24, 8], "datatype": "FP32", "data": row[1]},
+    ]
+
+
 @app.post("/v2/models/{model_name}/infer")
 def infer(model_name: str, request: dict):
 
@@ -210,6 +237,16 @@ def infer(model_name: str, request: dict):
 
     try:
         # Подготовка входных данных
+        if "feature_id" in request:
+            if "inputs" in request:
+                raise ValueError("Provide either inputs or feature_id, not both")
+            if not os.getenv("DB_HOST"):
+                return JSONResponse(status_code=503, content={"error": "Feature database is not configured"})
+            import psycopg
+            try:
+                request = {**request, "inputs": load_features(request["feature_id"])}
+            except psycopg.Error:
+                return JSONResponse(status_code=503, content={"error": "Feature database is unavailable"})
         inputs = validate_inputs(request)
 
         # Определяем необходимые выходные тензоры
