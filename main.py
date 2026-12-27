@@ -1,3 +1,4 @@
+import os
 import numpy as np
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
@@ -6,10 +7,12 @@ from fastapi.exceptions import RequestValidationError
 
 app = FastAPI()
 
-MODEL_NAME = "BAAR4-guard"
+MODEL_NAME = os.getenv("MODEL_NAME", "BAAR4-guard")
+MODEL_PATH = os.getenv("MODEL_PATH", "models/model.onnx")
+MODEL_VERSION = os.getenv("MODEL_VERSION", "1.0.0")
 
 try:
-    model = ReferenceEvaluator("models/model.onnx")
+    model = ReferenceEvaluator(MODEL_PATH)
 except Exception as e:
     print(f"Ошибка загрузки модели: {e}")
     model = None
@@ -25,7 +28,7 @@ def health_ready():
     ready = model is not None
 
     return JSONResponse(
-        content={"live": ready},
+        content={"live": ready, "ready": ready},
         status_code=200 if ready else 503
     )
 
@@ -43,7 +46,8 @@ def model_ready(model_name: str):
 def server_metadata():
     return {
         "name": "BAAR4-inference-server",
-        "version": "1.0.0",
+        "version": MODEL_VERSION,
+        "model_name": MODEL_NAME,
         "extensions": []
     }
 
@@ -58,6 +62,7 @@ def model_metadata(model_name: str):
 
     return {
         "name": MODEL_NAME,
+        "versions": [MODEL_VERSION],
         "platform": "onnx_onnxv1",
         "inputs": [
             {
@@ -232,6 +237,7 @@ def infer(model_name: str, request: dict):
 
         response = {
             "model_name": MODEL_NAME,
+            "model_version": MODEL_VERSION,
             "outputs": outputs
         }
 

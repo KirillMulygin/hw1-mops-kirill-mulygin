@@ -1,6 +1,10 @@
 FROM python:3.12-slim
 LABEL org.opencontainers.image.source="https://github.com/KirillMulygin/hw1-mops-kirill-mulygin"
 
+ARG MODEL_VERSION=1.0.0
+ENV MODEL_VERSION=${MODEL_VERSION}
+LABEL org.opencontainers.image.version=${MODEL_VERSION}
+
 WORKDIR /app
 
 COPY requirements.txt .
