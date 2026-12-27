@@ -1,0 +1,27 @@
+transport: http
+port: 8000
+model_name: BAAR4-guard
+metadata_path: /v2/models/{model_name}
+server_metadata_path: /v2
+inference_path: /v2/models/{model_name}/infer
+request_file: examples/inference_request.json
+additional:
+  rollout:
+    container: inference
+    image_v1: ghcr.io/kirillmulygin/hw1-mops-kirill-mulygin:1.0.0
+    image_v2: ghcr.io/kirillmulygin/hw1-mops-kirill-mulygin:2.0.0
+    metadata_path: /v2
+    version_field: version
+  hpa:
+    min_replicas: 2
+    max_replicas: 3
+    cpu_target: 50
+  database:
+    secret: inference-db
+    host: feature-db
+    port: 5432
+    name_key: DB_NAME
+    user_key: DB_USER
+    password_key: DB_PASSWORD
+    request_file: examples/feature_request.json
+    update_sql: examples/update_features.sql
